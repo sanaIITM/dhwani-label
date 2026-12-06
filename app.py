@@ -76,7 +76,7 @@ def admin_required(fn):
 
 BASE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DHWANI • Annotation Studio</title><style>
 *{box-sizing:border-box}body{margin:0;background:#f4f1fa;color:#28213c;font:16px/1.6 system-ui,sans-serif}main{max-width:1000px;margin:auto;padding:24px}header{background:#302448;color:white;padding:18px 24px}nav{max-width:1000px;margin:auto;display:flex;align-items:center;gap:18px;flex-wrap:wrap}nav a{color:#f1eaff;text-decoration:none}nav strong{font-size:22px;margin-right:auto}h1,h2,h3,p{margin:0 0 12px}h1{font-size:30px;letter-spacing:-1px}h2{font-size:18px}.card{background:white;border:1px solid #e5def0;border-radius:18px;padding:22px;margin:14px 0;box-shadow:0 4px 16px #32244308}.comment{font-size:25px;line-height:1.85;white-space:pre-wrap;overflow-wrap:anywhere;border-left:5px solid #9277c6;padding:10px 18px;background:#f9f7fd;border-radius:8px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:14px}.grid .card{margin:0}small,.muted{color:#766c87}label.option{display:block;padding:9px 12px;background:#f7f5fb;border:1px solid #e8e3f1;border-radius:10px;margin:6px 0;cursor:pointer}label.option:has(input:checked){background:#e5d9fa;border-color:#987bc9}input[type=radio],input[type=checkbox]{accent-color:#7754b2;margin-right:8px}input:not([type=radio]):not([type=checkbox]),textarea,select{width:100%;font:inherit;padding:11px;border:1px solid #d8d0e3;border-radius:9px;background:white;color:#28213c}textarea{min-height:86px}button,.button{background:#6c4ca4;color:white;border:0;border-radius:10px;padding:10px 18px;font:600 15px system-ui;cursor:pointer;text-decoration:none;display:inline-block}button.secondary,.secondary{background:#e9e2f3;color:#382857}button:hover,.button:hover{filter:brightness(.95)}.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.notice{background:#e0f3ed;border:1px solid #b8dfd0;border-radius:10px;padding:12px;margin:10px 0}.tag{font-size:12px;font-weight:700;letter-spacing:1.5px;color:#7655a6}.stat{font-size:30px;font-weight:700;color:#67439a}table{border-collapse:collapse;width:100%;font-size:14px}th,td{padding:10px;text-align:left;border-bottom:1px solid #e9e3f0;overflow-wrap:anywhere}form.inline{display:inline}footer{text-align:center;color:#766c87;font-size:13px;padding:24px}a{color:#6846a1}.scroll{overflow:auto}@media(max-width:550px){main{padding:12px}.card{padding:15px}.comment{font-size:21px}nav{gap:10px}}
-</style></head><body><header><nav><strong>dhwani ✳</strong>{% if session.user %}<a href="{{url_for('home')}}">Annotate</a><a href="{{url_for('history')}}">My work</a>{% if session.user==admin %}<a href="{{url_for('manage')}}">Admin</a>{% endif %}<form class="inline" method="post" action="{{url_for('logout')}}"><input type="hidden" name="_csrf" value="{{csrf()}}"><button class="secondary">Sign out</button></form>{% endif %}</nav></header><main>{% for message in get_flashed_messages() %}<div class="notice">{{message}}</div>{% endfor %}BODY</main><footer>DHWANI · Malayalam Language Research · Dataset v1.0</footer></body></html>"""
+</style></head><body><header><nav><strong>dhwani ✳</strong>{% if session.user %}<a href="{{url_for('home')}}">Annotate</a><a href="{{url_for('history')}}">My work</a><a href="{{url_for('statistics')}}">Statistics</a>{% if session.user==admin %}<a href="{{url_for('manage')}}">Admin</a>{% endif %}<form class="inline" method="post" action="{{url_for('logout')}}"><input type="hidden" name="_csrf" value="{{csrf()}}"><button class="secondary">Sign out</button></form>{% endif %}</nav></header><main>{% for message in get_flashed_messages() %}<div class="notice">{{message}}</div>{% endfor %}BODY</main><footer>DHWANI · Malayalam Language Research · Dataset v1.0</footer></body></html>"""
 def page(body,**kw): return render_template_string(BASE.replace("BODY",body),admin=ADMIN,**kw)
 FORM = """<div class="grid">{% for field,options in labels.items() %}<section class="card"><h2>{{titles[field]}}</h2>{% for option in options %}<label class="option"><input type="radio" required name="{{field}}" value="{{option}}">{{emoji.get(option,'')}} {{option.replace('_',' ').capitalize()}}</label>{% endfor %}</section>{% endfor %}</div><section class="card"><h2>05 · Little clues <small>(optional)</small></h2><div class="row">{% for feature in features %}<label class="option"><input type="checkbox" name="linguistic_features" value="{{feature}}">{{feature.replace('_',' ')}}</label>{% endfor %}</div><h2>06 · Researcher's notes <small>(optional)</small></h2><textarea name="annotation_note" maxlength="2000" placeholder="Explain ambiguity or indirect meaning"></textarea></section><p class="muted">Implicit does not always mean sarcasm. Select unclear rather than guessing. Neutral emotion means no discernible emotion.</p>"""
 def fields():
@@ -235,6 +235,112 @@ def export_gold():
 def export_raw():
     rows=db.annotations.aggregate([{"$lookup":{"from":"comments","localField":"comment_id","foreignField":"_id","as":"comment"}},{"$unwind":"$comment"}])
     return csv_response(({**r["comment"],**r} for r in rows),GOLD+["annotator","submitted_at"],"DHWANI_independent_annotations.csv")
+
+# Shared aggregate dashboard. Raw judgments and gold labels have different
+# denominators; neither individual comments nor annotator identities are shown.
+STAT_DIMENSIONS = {
+    "sentiment": ("Sentiment", LABELS["sentiment"]),
+    "emotion": ("Dominant emotion", LABELS["emotion"]),
+    "emotion_expression": ("Emotion expression", LABELS["emotion_expression"]),
+    "language_style": ("Language style", LABELS["language_style"]),
+    "implicit_emotion": ("Implicit emotion presence", ["yes", "no"]),
+}
+STAT_COLORS = {
+    "positive": "#21867a", "negative": "#c65e70", "neutral": "#8992a4",
+    "anger": "#c65e70", "disgust": "#768d49", "joy": "#c89527",
+    "sadness": "#6386c6", "explicit": "#3b8e87", "implicit": "#8660bd",
+    "none": "#8992a4", "yes": "#8660bd", "no": "#8992a4",
+    "native_malayalam": "#21867a", "manglish": "#b98836", "mixed": "#8660bd",
+    "unclear": "#a8a1b4", "out_of_scope": "#a8a1b4", "other": "#a8a1b4",
+}
+
+def stat_snapshot(collection, match=None):
+    facets = {
+        "total": [{"$count": "n"}],
+        "unique": [{"$group": {"_id": "$comment_id"}}, {"$count": "n"}],
+    }
+    for field in STAT_DIMENSIONS:
+        facets[field] = [{"$group": {"_id": "$" + field, "n": {"$sum": 1}}}]
+    pipeline = ([{"$match": match}] if match is not None else []) + [{"$facet": facets}]
+    result = next(iter(collection.aggregate(pipeline)), {})
+    def count(key):
+        return result.get(key, [{}])[0].get("n", 0) if result.get(key) else 0
+    return result, count("total"), count("unique")
+
+def stat_distributions(snapshot, denominator):
+    cards = []
+    for field, (heading, options) in STAT_DIMENSIONS.items():
+        counts = {option: 0 for option in options}
+        counts["other"] = 0
+        for group in snapshot.get(field, []):
+            key = group.get("_id")
+            if isinstance(key, str) and key in options:
+                counts[key] += group["n"]
+            else:
+                counts["other"] += group["n"]
+        rows = []
+        for key, n in counts.items():
+            if key == "other" and not n:
+                continue
+            label = ("Unclear / not recorded" if field == "implicit_emotion" else "Other / not recorded") if key == "other" else key.replace("_", " ").capitalize()
+            rows.append({"label": label, "count": n,
+                         "pct": 100 * n / denominator if denominator else 0,
+                         "color": STAT_COLORS.get(key, "#8660bd")})
+        cards.append({"heading": heading, "rows": rows})
+    return cards
+
+@app.get("/statistics")
+@login_required
+def statistics():
+    view = request.args.get("view", "raw")
+    if view not in {"raw", "gold"}:
+        view = "raw"
+    raw, raw_n, unique_n = stat_snapshot(db.annotations)
+    gold, gold_n, _ = stat_snapshot(db.reviews, {"annotation_status": "human_validated"})
+    total_comments = db.comments.count_documents({})
+    coverage = 100 * unique_n / total_comments if total_comments else 0
+    snapshot, denominator = (gold, gold_n) if view == "gold" else (raw, raw_n)
+    return page("""<p class="tag">DHWANI / DATASET INSIGHTS</p>
+<h1>Dataset statistics</h1>
+<p class="muted">A shared view of annotation progress and class balance. Counts include every team member.</p>
+<div class="grid">
+<section class="card"><small>Collected comments</small><div class="stat">{{'{:,}'.format(total_comments)}}</div></section>
+<section class="card"><small>Comments annotated at least once</small><div class="stat">{{'{:,}'.format(unique_n)}}</div><small>{{'%.1f'|format(coverage)}}% coverage</small></section>
+<section class="card"><small>Independent annotations</small><div class="stat">{{'{:,}'.format(raw_n)}}</div></section>
+<section class="card"><small>Finalized comments</small><div class="stat">{{'{:,}'.format(gold_n)}}</div></section>
+</div>
+<section class="card">
+<div class="row"><h2 style="margin:0 auto 0 0">Label distributions</h2><a href="{{url_for('statistics', view=view)}}">Refresh</a></div>
+<div class="row" style="margin:12px 0">
+<a class="button {% if view!='raw' %}secondary{% endif %}" href="{{url_for('statistics',view='raw')}}" {% if view=='raw' %}aria-current="page"{% endif %}>All annotations</a>
+<a class="button {% if view!='gold' %}secondary{% endif %}" href="{{url_for('statistics',view='gold')}}" {% if view=='gold' %}aria-current="page"{% endif %}>Validated dataset</a>
+</div>
+{% if view=='raw' %}
+<p class="muted">Based on {{'{:,}'.format(denominator)}} independent judgments, including unclear and out-of-scope labels. A comment annotated by two people contributes two judgments; these are not final dataset labels.</p>
+{% else %}
+<p class="muted">Based on {{'{:,}'.format(denominator)}} human-validated comments, counted once each. Excluded and pending comments are not included.</p>
+{% endif %}
+<p class="muted">All data origins are included. Each percentage uses the selected record count as its denominator. Rounding may cause displayed totals to differ slightly from 100%.</p>
+{% if not denominator %}<div class="notice">No records in this view yet. Distributions will update as annotations are submitted or finalized.</div>{% endif %}
+</section>
+<div class="grid">
+{% for card in cards %}
+<section class="card">
+<h2>{{card.heading}}</h2>
+{% for item in card.rows %}
+<div style="margin:12px 0">
+<div class="row" style="justify-content:space-between;gap:6px"><span>{{item.label}}</span><strong style="font-variant-numeric:tabular-nums">{{'{:,}'.format(item.count)}} <small>({{'%.1f'|format(item.pct)}}%)</small></strong></div>
+<div role="img" aria-label="{{item.label}}: {{'%.1f'|format(item.pct)}} percent" style="height:10px;background:#ede8f4;border-radius:10px;overflow:hidden;margin-top:5px"><div style="height:100%;width:{{item.pct}}%;background:{{item.color}};border-radius:10px"></div></div>
+</div>
+{% endfor %}
+</section>
+{% endfor %}
+</div>
+<p class="muted" style="margin-top:18px">Aggregate statistics only. Class frequencies are for monitoring dataset balance, not guidance for labeling individual comments.</p>
+""", view=view, raw_n=raw_n, gold_n=gold_n, unique_n=unique_n,
+       total_comments=total_comments, coverage=coverage, denominator=denominator,
+       cards=stat_distributions(snapshot, denominator))
+
 @app.get("/health")
 def health():
     try: client.admin.command("ping")
